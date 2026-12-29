@@ -1,0 +1,17 @@
+#!/bin/zsh
+# voice auto | open | off | mode | play <sid> | play-pending <sid> | stop | test
+D=~/.claude/voice
+mkdir -p $D/last $D/pending
+VOICE=$(jq -r '.voice // "Samantha"' $D/config.json 2>/dev/null); RATE=$(jq -r '.rate // 195' $D/config.json 2>/dev/null)
+speak() { pkill -F $D/say.pid 2>/dev/null; nohup /usr/bin/say -v "$VOICE" -r "$RATE" -f "$1" >/dev/null 2>&1 & echo $! > $D/say.pid; disown; }
+case "$1" in
+  auto|on) echo auto > $D/mode; rm -f $D/on; echo auto;;
+  open) echo open > $D/mode; echo open;;
+  off) echo off > $D/mode; pkill -F $D/say.pid 2>/dev/null; rm -f $D/pending/*(N); echo off;;
+  stop) pkill -F $D/say.pid 2>/dev/null; echo stopped;;
+  play) f=$D/last/$2.txt; [[ -f $f ]] && { speak $f; rm -f $D/pending/$2.txt; echo playing; } || echo none;;
+  play-pending) for i in {1..20}; do [[ -f $D/pending/$2.txt ]] && break; sleep 0.25; done
+    f=$D/pending/$2.txt; [[ -f $f ]] && { mv $f $D/pending/.playing.txt; speak $D/pending/.playing.txt; echo playing; } || echo none;;
+  test) say -v "$VOICE" -r "$RATE" "Voice summaries are working.";;
+  *) cat $D/mode 2>/dev/null || echo auto;;
+esac

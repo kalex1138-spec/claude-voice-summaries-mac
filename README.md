@@ -70,6 +70,8 @@ that covers the rest of the Claude desktop app:
 
 - **Projects** (the Code tab's Projects pages): reads each new Claude message aloud in the same voice.
 - **Regular chats**: presses the reply's own Read aloud button when a reply finishes.
+- **Floating Voice bar**: on Projects and regular chats, which can't show the Claude Code Voice bar, a
+  copy of it floats just above the message box while Claude is the app in front.
 - **Menu bar 🔊**: Auto, On open, Off, Play last and Stop, the same modes as the Voice bar, visible
   everywhere.
 

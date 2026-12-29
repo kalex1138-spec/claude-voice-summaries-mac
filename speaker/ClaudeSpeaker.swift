@@ -14,6 +14,7 @@ let home = FileManager.default.homeDirectoryForCurrentUser.path
 let voiceDir = home + "/.claude/voice"
 let logFile = voiceDir + "/speaker/speaker.log"
 let messagePrefix = "Show message actions for Claude responded:"
+var overlay: VoiceBar? = nil
 
 func log(_ s: String) {
   let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
@@ -40,6 +41,7 @@ struct Scan {
   var readAloud: [AXUIElement] = []      // regular chat: each reply's Read aloud button
   var messages: [AXUIElement] = []       // Projects: each Claude message's actions button
   var stopVisible = false
+  var composer: AXUIElement?             // the page's message box, for placing the floating bar
   var isProject: Bool { url.contains("/epitaxy/project") }
   var isChat: Bool { url.contains("claude.ai") && !url.contains("/epitaxy") }
 }
@@ -49,6 +51,7 @@ func walk(_ e: AXUIElement, _ s: inout Scan, depth: Int, budget: inout Int) {
   if budget <= 0 || depth > 60 { return }
   let role = str(e, kAXRoleAttribute)
   if role == "AXWebArea", s.url.isEmpty, let u = attr(e, "AXURL") { s.url = "\(u)" }
+  if role == "AXTextArea", s.composer == nil { s.composer = e }
   if role == "AXButton" {
     let l = label(e)
     let parts = Set(l.lowercased().components(separatedBy: " | ").map { $0.trimmingCharacters(in: .whitespaces) })
@@ -159,13 +162,16 @@ var readAloudCount: [String: Int] = [:]
 
 func watchOnce() {
   autoreleasepool {
+    guard let app = claudeApp() else { DispatchQueue.main.async { overlay?.update(composer: nil) }; return }
     let m = mode()
-    guard m != "off", let app = claudeApp() else { return }
-    if m == "open" && !app.isActive { return }
+    let maySpeak = m == "auto" || (m == "open" && app.isActive)
     let a = axApp(app)
+    var barTarget: AXUIElement? = nil
     for (i, w) in ((attr(a, kAXWindowsAttribute) as? [AXUIElement]) ?? []).enumerated() {
       let s = scanWindow(w)
       let key = "\(i)|\(s.url)"
+      if (s.isProject || s.isChat), barTarget == nil { barTarget = s.composer }
+      if !maySpeak { seenIDs[key] = nil; readAloudCount[key] = nil; continue }  // muted: start fresh when unmuted
       if s.isProject {
         // The feed's on-screen order isn't reliable, so track which messages we've already seen.
         let ids = s.messages.map { str($0, kAXDescriptionAttribute) }
@@ -200,6 +206,8 @@ func watchOnce() {
         }
       }
     }
+    let target = barTarget
+    DispatchQueue.main.async { overlay?.update(composer: target) }
   }
 }
 
@@ -283,9 +291,83 @@ final class MenuController: NSObject, NSMenuDelegate {
   @objc func quit() { NSApp.terminate(nil) }
 }
 
+// MARK: floating Voice bar for Projects and regular chats, which can't show the Claude Code one
+
+func axPoint(_ e: AXUIElement, _ name: String) -> CGPoint? {
+  guard let v = attr(e, name) else { return nil }
+  var p = CGPoint.zero; AXValueGetValue(v as! AXValue, .cgPoint, &p); return p
+}
+func axSize(_ e: AXUIElement) -> CGSize? {
+  guard let v = attr(e, kAXSizeAttribute) else { return nil }
+  var z = CGSize.zero; AXValueGetValue(v as! AXValue, .cgSize, &z); return z
+}
+
+final class VoiceBar: NSObject {
+  let panel: NSPanel
+  let modes = NSSegmentedControl(labels: ["Auto", "On open", "Off"], trackingMode: .selectOne, target: nil, action: nil)
+  var composer: AXUIElement?
+  let keys = ["auto", "open", "off"]
+
+  override init() {
+    panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 34),
+                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    super.init()
+    panel.level = .floating
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.hidesOnDeactivate = false
+    panel.becomesKeyOnlyIfNeeded = true
+    panel.collectionBehavior = [.fullScreenAuxiliary, .transient, .ignoresCycle]
+
+    let bg = NSVisualEffectView()
+    bg.material = .hudWindow; bg.state = .active; bg.blendingMode = .behindWindow
+    bg.wantsLayer = true; bg.layer?.cornerRadius = 10; bg.layer?.masksToBounds = true
+
+    let title = NSTextField(labelWithString: "Voice:")
+    title.textColor = .secondaryLabelColor; title.font = .systemFont(ofSize: 12)
+    modes.target = self; modes.action = #selector(pick); modes.controlSize = .small
+    modes.segmentStyle = .rounded
+    let play = NSButton(title: "▶ Play last", target: self, action: #selector(playLast))
+    let stop = NSButton(title: "■ Stop", target: self, action: #selector(stopSpeech))
+    for b in [play, stop] { b.bezelStyle = .rounded; b.controlSize = .small; b.font = .systemFont(ofSize: 11) }
+
+    let row = NSStackView(views: [title, modes, play, stop])
+    row.orientation = .horizontal; row.spacing = 8; row.edgeInsets = NSEdgeInsets(top: 5, left: 10, bottom: 5, right: 8)
+    row.translatesAutoresizingMaskIntoConstraints = false
+    bg.addSubview(row)
+    NSLayoutConstraint.activate([row.leadingAnchor.constraint(equalTo: bg.leadingAnchor), row.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
+                                 row.topAnchor.constraint(equalTo: bg.topAnchor), row.bottomAnchor.constraint(equalTo: bg.bottomAnchor)])
+    panel.contentView = bg
+    panel.setContentSize(row.fittingSize)
+
+    Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.reposition() }
+  }
+
+  func update(composer: AXUIElement?) { self.composer = composer; reposition() }
+
+  func reposition() {
+    guard let c = composer, let app = claudeApp(), app.isActive,
+          let p = axPoint(c, kAXPositionAttribute), let z = axSize(c), z.width > 0,
+          let screen = NSScreen.screens.first else { panel.orderOut(nil); return }
+    modes.selectedSegment = keys.firstIndex(of: mode()) ?? 0
+    // Sit just above the message box, lined up with its left edge. AX uses top-left screen coordinates.
+    let size = panel.frame.size
+    let topY = p.y - 26 - size.height
+    let origin = NSPoint(x: p.x - 14, y: screen.frame.height - topY - size.height)
+    if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+    if !panel.isVisible { panel.orderFrontRegardless() }
+  }
+
+  @objc func pick() { let k = keys[max(0, modes.selectedSegment)]; runVoice([k]); controller.refreshIcon() }
+  @objc func playLast() { if let f = newestSummary() { runVoice(["play-file", f]) } }
+  @objc func stopSpeech() { runVoice(["stop"]) }
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let controller = MenuController()
+overlay = VoiceBar()
 // The mode can change from the Voice bar or the terminal too; keep the icon in step.
 Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in controller.refreshIcon() }
 

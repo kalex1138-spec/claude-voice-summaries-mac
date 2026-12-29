@@ -39,7 +39,9 @@ Paste this into Claude Code:
 > the scripts before running anything, run `node install.mjs`, then install the mode bar with
 > `claude plugin marketplace add kalex1138-spec/claude-voice-summaries-mac` and
 > `claude plugin install voice-mode@voice-summaries-mac`. Play the test line and tell me to run
-> `/reload-plugins`.
+> `/reload-plugins`. Then ask whether I use Projects in the Claude desktop app; if so, read
+> `speaker/install.sh` and `speaker/ClaudeSpeaker.swift`, run the installer, and tell me to allow
+> Claude Speaker under Accessibility.
 
 ### Option B: by hand
 
@@ -60,6 +62,29 @@ Then run `/reload-plugins` in an open Claude Code session, or start a new one. T
 `install.mjs` copies the scripts into your `.claude/voice` folder, sets the mode to Auto, and adds
 one Stop hook to your Claude Code `settings.json`. It backs that file up first, as
 `settings.json.bak-voice`, and leaves your other hooks alone. Running it twice doesn't add a second hook.
+
+## Optional: Claude Speaker (Projects, regular chats, menu bar)
+
+The Stop hook only runs in your local Claude Code sessions. **Claude Speaker** is a small menu bar app
+that covers the rest of the Claude desktop app:
+
+- **Projects** (the Code tab's Projects pages): reads each new Claude message aloud in the same voice.
+- **Regular chats**: presses the reply's own Read aloud button when a reply finishes.
+- **Menu bar 🔊**: Auto, On open, Off, Play last and Stop, the same modes as the Voice bar, visible
+  everywhere.
+
+It reads the Claude window through macOS Accessibility, so it needs that permission once. It runs
+entirely on your Mac and sends nothing anywhere. Needs Xcode Command Line Tools (`xcode-select --install`).
+
+```bash
+./speaker/install.sh
+```
+
+Then turn on **Claude Speaker** in System Settings → Privacy & Security → Accessibility. It starts at
+login. To remove it: `./speaker/uninstall.sh`.
+
+Projects support depends on how the Claude app labels its page elements, so an app update can break
+it. If Projects go quiet, check `~/.claude/voice/speaker/speaker.log`.
 
 ## Settings and controls
 

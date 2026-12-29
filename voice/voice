@@ -1,5 +1,5 @@
 #!/bin/zsh
-# voice auto | open | off | mode | play <sid> | play-pending <sid> | stop | test
+# voice auto | open | off | mode | play <sid> | play-file <path> | play-pending <sid> | stop | test
 D=~/.claude/voice
 mkdir -p $D/last $D/pending
 VOICE=$(jq -r '.voice // "Samantha"' $D/config.json 2>/dev/null); RATE=$(jq -r '.rate // 195' $D/config.json 2>/dev/null)
@@ -10,6 +10,7 @@ case "$1" in
   off) echo off > $D/mode; pkill -F $D/say.pid 2>/dev/null; rm -f $D/pending/*(N); echo off;;
   stop) pkill -F $D/say.pid 2>/dev/null; echo stopped;;
   play) f=$D/last/$2.txt; [[ -f $f ]] && { speak $f; rm -f $D/pending/$2.txt; echo playing; } || echo none;;
+  play-file) [[ -f "$2" ]] && { speak "$2"; echo playing; } || echo none;;
   play-pending) for i in {1..20}; do [[ -f $D/pending/$2.txt ]] && break; sleep 0.25; done
     f=$D/pending/$2.txt; [[ -f $f ]] && { mv $f $D/pending/.playing.txt; speak $D/pending/.playing.txt; echo playing; } || echo none;;
   test) say -v "$VOICE" -r "$RATE" "Voice summaries are working.";;
